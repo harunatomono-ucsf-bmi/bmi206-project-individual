@@ -7,6 +7,7 @@ re-analysis of Kim et al. 2019 (BMC Bioinformatics 20:328), Fig. 3
 input:  results/final/reaction_table.csv, written by code/essentiality_reactions.py (one row per graph reaction with an outcome)
 output: results/final/
     a_binning.png       binned correlation (the paper's Fig. 3 statistic) vs. number and type of bins, E. coli
+    a_binning_all_species.png   the same for all five species (supplement, not in the final figure)
     b_aic.png           AIC of every subset of the four metrics (degree always in), +/- table on the left
     c_correlation.png   Spearman correlation between predictors, mean over the five species
     d_effects.png       odds ratios per SD in the AIC-preferred model, per species and pooled
@@ -69,6 +70,7 @@ GROUPS = {'degree only': pal(CAT, 0), 'other': 'darkgrey', 'best by AIC': pal(CA
 
 # panel sizes in inches (width, height), the final figure stacks A / B / C+D
 SIZE_A, SIZE_B, SIZE_C, SIZE_D = (10, 2.9), (10, 3.6), (4.2, 3.7), (5.8, 3.7)
+SIZE_A_ALL = (10, 9) # panel A for all five species (supplement)
 DPI = 300
 
 # binned statistic of Fig. 3 (panel A only): metrics, the r the paper reports, and the binning read off Fig. 3
@@ -79,6 +81,7 @@ FIG3_NAMES = {'bridging_centrality': 'bridging centrality', 'betweenness': 'betw
               'clustering': 'clustering coefficient', 'deg_total': 'total degree'}
 N_BINS = range(4, 31) # numbers of bins tried in panel A
 SCHEMES = {'width': 'equal-width bins', 'count': 'equal-count bins'}
+UNBINNED = {'reaction_spearman': 'Spearman ρ (no binning)', 'reaction_pearson': 'Pearson r (no binning)'} # correlation over individual reactions
 
 
 # ---------------------------------------------------------------------------- data
@@ -152,27 +155,32 @@ def short(subset):
 
 # ---------------------------------------------------------------------------- analyses
 def binning_table(data):
-    """panel A: Pearson r between bin center and fraction essential, E. coli, for every number of bins and both bin types,
-    plus the paper's binning and the correlation over individual reactions (no bins) for reference"""
-    ecoli = data[data.species == 'ecoli']
-    y = ecoli.essential
+    """panel A: Pearson r between bin center and fraction essential for every number of bins and both bin types, per species,
+    plus the correlation over individual reactions (no bins) for reference; for E. coli also the paper's own binning"""
     rows, refs = [], []
-    for metric, (paper_r, use_log, step, first) in FIG3.items():
-        x = np.log10(np.maximum(ecoli[metric], 1)) if use_log else ecoli[metric]
-        for scheme in SCHEMES:
-            for n_bins in N_BINS:
-                bins = pd.cut(x, n_bins) if scheme == 'width' else pd.qcut(x.rank(method='first'), n_bins)
-                g = pd.DataFrame({'bin': bins, 'x': x, 'y': y}).groupby('bin', observed=True)
-                b = g.agg(center=('x', 'mean'), frac=('y', 'mean'), n=('y', 'size'))
-                rows.append({'metric': metric, 'scheme': scheme, 'n_bins': n_bins, 'bins_used': len(b),
-                             'min_bin_n': b.n.min(), 'r': scipy.stats.pearsonr(b.center, b.frac)[0]})
-        # the paper's binning: bins of a fixed width named by their upper edge, the last bin takes everything above
-        top = np.round(x.max() / step) * step
-        labels = np.round(np.arange(first, top + step / 2, step), 10)
-        edges = np.concatenate([[first - step], labels[:-1], [np.inf]])
-        b = pd.DataFrame({'bin': pd.cut(x, edges, labels=labels, include_lowest=True), 'y': y}).groupby('bin', observed=True).y.mean()
-        refs.append({'metric': metric, 'paper_r': paper_r, 'paper_bins_r': scipy.stats.pearsonr(b.index.astype(float), b.values)[0],
-                     'paper_n_bins': len(b), 'reaction_spearman': scipy.stats.spearmanr(ecoli[metric], y)[0]})
+    for species in PANELS:
+        d = data[data.species == species]
+        y = d.essential
+        for metric, (paper_r, use_log, step, first) in FIG3.items():
+            x = np.log10(np.maximum(d[metric], 1)) if use_log else d[metric]
+            for scheme in SCHEMES:
+                for n_bins in N_BINS:
+                    bins = pd.cut(x, n_bins) if scheme == 'width' else pd.qcut(x.rank(method='first'), n_bins)
+                    g = pd.DataFrame({'bin': bins, 'x': x, 'y': y}).groupby('bin', observed=True)
+                    b = g.agg(center=('x', 'mean'), frac=('y', 'mean'), n=('y', 'size'))
+                    rows.append({'species': species, 'metric': metric, 'scheme': scheme, 'n_bins': n_bins, 'bins_used': len(b),
+                                 'min_bin_n': b.n.min(), 'r': scipy.stats.pearsonr(b.center, b.frac)[0]})
+            ref = {'species': species, 'metric': metric, 'reaction_spearman': scipy.stats.spearmanr(d[metric], y)[0],
+                   'reaction_pearson': scipy.stats.pearsonr(x, y)[0], # same x as the bins (log10 where the paper uses it)
+                  
+                   'paper_r': np.nan, 'paper_bins_r': np.nan, 'paper_n_bins': np.nan}
+            if species == 'ecoli': # the paper's binning: bins of a fixed width named by their upper edge, the last bin takes everything above
+                top = np.round(x.max() / step) * step
+                labels = np.round(np.arange(first, top + step / 2, step), 10)
+                edges = np.concatenate([[first - step], labels[:-1], [np.inf]])
+                b = pd.DataFrame({'bin': pd.cut(x, edges, labels=labels, include_lowest=True), 'y': y}).groupby('bin', observed=True).y.mean()
+                ref.update(paper_r=paper_r, paper_bins_r=scipy.stats.pearsonr(b.index.astype(float), b.values)[0], paper_n_bins=len(b))
+            refs.append(ref)
     return pd.DataFrame(rows), pd.DataFrame(refs)
 
 
@@ -284,23 +292,32 @@ def plots(tables, consensus):
     def save(fig, name, size):
         fig.save(OUT_DIR / f'{name}.png', width=size[0], height=size[1], dpi=DPI, transparent=True, verbose=False)
 
-    # ------------------------------------------------------------ A: binned r depends on the binning
-    binned, refs = tables['binning'], tables['binning_ref']
+    # ------------------------------------------------------------ A: binned r depends on the binning (E. coli; all species as a supplement)
     order = [FIG3_NAMES[m] for m in FIG3]
-    binned = binned.assign(panel=pd.Categorical(binned.metric.map(FIG3_NAMES), categories=order),
-                           scheme=pd.Categorical(binned.scheme.map(SCHEMES), categories=list(SCHEMES.values())))
-    refs = refs.assign(panel=pd.Categorical(refs.metric.map(FIG3_NAMES), categories=order))
-    fig_a = (
-        pn.ggplot(binned, pn.aes('n_bins', 'r'))
-        + pn.geom_hline(pn.aes(yintercept='reaction_spearman'), data=refs, linetype='dashed', color=GROUPS['best by AIC'])
-        + pn.geom_line(pn.aes(color='scheme'), size=0.7)
-        + pn.scale_color_manual(values=[TEXT_COLOR, 'darkgrey'])
-        + pn.scale_y_continuous(limits=(-1, 1), breaks=[-1, -0.5, 0, 0.5, 1])
-        + pn.facet_wrap('~panel', nrow=1)
-        + pn.labs(x='number of bins', y='r of fraction essential\nvs. metric (Pearson if binned)', color='')
-        + pn.theme(legend_position='top')
-    )
-    save(fig_a, 'a_binning', SIZE_A)
+    binned = tables['binning'].assign(panel=lambda t: pd.Categorical(t.metric.map(FIG3_NAMES), categories=order),
+                                      scheme=lambda t: pd.Categorical(t.scheme.map(SCHEMES), categories=list(SCHEMES.values())),
+                                      species=lambda t: pd.Categorical(t.species.map(PANELS), categories=list(PANELS.values())))
+    refs = tables['binning_ref'].assign(panel=lambda t: pd.Categorical(t.metric.map(FIG3_NAMES), categories=order),
+                                        species=lambda t: pd.Categorical(t.species.map(PANELS), categories=list(PANELS.values())))
+
+    def binning_plot(species_list):
+        b, r = binned[binned.species.isin(species_list)], refs[refs.species.isin(species_list)]
+        facet = pn.facet_wrap('~panel', nrow=1) if len(species_list) == 1 else pn.facet_grid('species~panel')
+        r = r.melt(id_vars=['species', 'panel'], value_vars=['reaction_spearman', 'reaction_pearson'], var_name='stat', value_name='r')
+        r['stat'] = pd.Categorical(r.stat.map(UNBINNED), categories=list(UNBINNED.values()))
+        return (
+            pn.ggplot(b, pn.aes('n_bins', 'r'))
+            + pn.geom_hline(pn.aes(yintercept='r', color='stat'), data=r, linetype='dashed')
+            + pn.geom_line(pn.aes(color='scheme'), size=0.7)
+            + pn.scale_color_manual(values={**dict(zip(SCHEMES.values(), [TEXT_COLOR, 'darkgrey'])),
+                                            UNBINNED['reaction_spearman']: GROUPS['best by AIC'], UNBINNED['reaction_pearson']: pal(CAT, 0)})
+            + pn.scale_y_continuous(limits=(-1, 1), breaks=[-1, -0.5, 0, 0.5, 1])
+            + facet
+            + pn.labs(x='number of bins', y='correlation coefficient\nfraction essential vs. metric', color='')
+            + pn.theme(legend_position='bottom')
+        )
+    save(binning_plot([PANELS['ecoli']]), 'a_binning', SIZE_A)
+    save(binning_plot(list(PANELS.values())), 'a_binning_all_species', SIZE_A_ALL)
 
     # ------------------------------------------------------------ B: AIC of every subset, +/- table on the left
     subsets = tables['subsets'].copy()
@@ -458,9 +475,9 @@ def main():
         t.to_csv(OUT_DIR / 'tables' / f'{name}.csv', index=False)
 
     # the numbers quoted in the report
-    print('panel A, E. coli: binned r (paper binning) vs per-reaction Spearman, and the range over bin choices')
-    rng = binning.groupby('metric').r.agg(['min', 'max'])
-    print(binning_ref.set_index('metric').join(rng).round(2).to_string())
+    print('panel A: per-reaction Spearman and Pearson (no bins) and the range of binned r over bin choices; the paper binning is E. coli only')
+    rng = binning.groupby(['species', 'metric']).r.agg(['min', 'max'])
+    print(binning_ref.set_index(['species', 'metric']).join(rng).round(2).to_string())
     print('\npanel B: best subset per species')
     print(subsets[subsets.best].set_index('species')[['subset', 'delta_aic_deg', 'auc']].round(3).to_string())
     print('pooled fit, best subset by AIC:', pooled_subsets[pooled_subsets.best].subset.iloc[0],
