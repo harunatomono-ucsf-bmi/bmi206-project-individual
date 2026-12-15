@@ -16,10 +16,6 @@ notes:
   - the facet node itself can end up in its own cascade set if it sits in a cycle and its only
     remaining inputs come from nodes that were blocked
   - nodes are 0-indexed here (matlab is 1-indexed); A[i, j] = 1 means arc i -> j (row = source)
-
-two implementations are provided so they can be tested against each other:
-  cascade_reference : line-by-line transcription of cascade.m (slow, copies the matrix)
-  cascade_set / cascade_sets : same behavior, but tracks in-degrees instead of recomputing them
 """
 import numpy as np
 
@@ -29,34 +25,34 @@ def in_degrees(A):
     return (np.asarray(A) != 0).sum(axis=0)
 
 
-def cascade_reference(A0, facet_node, affected_nodes=None):
-    """
-    python translation of cascade.m, returns (affected_nodes, A1)
+# def cascade_reference(A0, facet_node, affected_nodes=None):
+#     """
+#     python translation of cascade.m, returns (affected_nodes, A1)
 
-    affected_nodes and the A1 output are only used for the recursion, like in the matlab
-    """
-    A0 = np.asarray(A0)
-    if affected_nodes is None:
-        affected_nodes = np.array([], dtype=int)
-    A1 = A0.copy()
+#     affected_nodes and the A1 output are only used for the recursion, like in the matlab
+#     """
+#     A0 = np.asarray(A0)
+#     if affected_nodes is None:
+#         affected_nodes = np.array([], dtype=int)
+#     A1 = A0.copy()
 
-    # in-degree of the input graph
-    indeg_prev = in_degrees(A0) > 0
+#     # in-degree of the input graph
+#     indeg_prev = in_degrees(A0) > 0
 
-    # remove out-flow connections of the facet node
-    A1[facet_node, :] = 0
+#     # remove out-flow connections of the facet node
+#     A1[facet_node, :] = 0
 
-    # in-degree after removing the facet node's out-flow
-    indeg = in_degrees(A1) > 0
+#     # in-degree after removing the facet node's out-flow
+#     indeg = in_degrees(A1) > 0
 
-    # nodes whose in-degree went from > 0 to 0 (find(indeg_prev - indeg) in matlab)
-    blocked_nodes = np.flatnonzero(indeg_prev.astype(int) - indeg.astype(int))
-    affected_nodes = np.unique(np.concatenate([affected_nodes, blocked_nodes])).astype(int)
+#     # nodes whose in-degree went from > 0 to 0 (find(indeg_prev - indeg) in matlab)
+#     blocked_nodes = np.flatnonzero(indeg_prev.astype(int) - indeg.astype(int))
+#     affected_nodes = np.unique(np.concatenate([affected_nodes, blocked_nodes])).astype(int)
 
-    # recurse on each blocked node using the already-modified matrix
-    for node_i in blocked_nodes:
-        affected_nodes, A1 = cascade_reference(A1, node_i, affected_nodes)
-    return affected_nodes, A1
+#     # recurse on each blocked node using the already-modified matrix
+#     for node_i in blocked_nodes:
+#         affected_nodes, A1 = cascade_reference(A1, node_i, affected_nodes)
+#     return affected_nodes, A1
 
 
 def _out_neighbors(A):
